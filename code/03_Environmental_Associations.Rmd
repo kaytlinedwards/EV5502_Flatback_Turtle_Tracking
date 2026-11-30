@@ -918,9 +918,6 @@ ggsave(
 ## Mangrove Proximity
 
 ### Mangrove Proximity Summary Statistics
-## Mangrove Proximity
-
-### Mangrove Proximity Summary Statistics
 
 ```{r mangrove-summary}
 mangrove_summary <- turtles_env %>%
@@ -1127,10 +1124,12 @@ combined_mangrove_plot
 ```
 
 ### Interactive Mangrove Proximity Heatmap
-```{r combined-interactive-mangrove, fig.width=15, fig.height=9, out.width="100%"}
+```{r combined-interactive-mangrove, fig.width=15, fig.height=9}
+
 combined_mangrove_interactive <- ggplotly(
   combined_mangrove_plot,
-  tooltip = c("x", "y", "fill")
+  width = 1100,
+  height = 550
 )
 
 combined_mangrove_interactive <- plotly_build(
@@ -1138,67 +1137,98 @@ combined_mangrove_interactive <- plotly_build(
 )
 
 ## Assign separate x-axes to each turtle
+
 for (i in seq_along(combined_mangrove_interactive$x$data)) {
   if (identical(combined_mangrove_interactive$x$data[[i]]$yaxis, "y2")) {
     combined_mangrove_interactive$x$data[[i]]$xaxis <- "x2"
   }
 }
 
+## Format interactive hover information
+
+for (i in seq_along(combined_mangrove_interactive$x$data)) {
+
+  trace <- combined_mangrove_interactive$x$data[[i]]
+
+  if (identical(trace$mode, "lines") &&
+      length(trace$x) > 10) {
+
+    dates <- if (is.numeric(trace$x)) {
+      as.Date(trace$x, origin = "1970-01-01")
+    } else {
+      as.Date(trace$x)
+    }
+
+    turtle <- if (identical(trace$yaxis, "y2")) {
+      "Mango"
+    } else {
+      "Joskeleigh"
+    }
+
+    combined_mangrove_interactive$x$data[[i]]$text <-
+      paste0(
+        "<b>", turtle, "</b><br>",
+        "Date: ", format(dates, "%d %B %Y"), "<br>",
+        "Median distance: ", sprintf("%.2f", trace$y), " km"
+      )
+
+    combined_mangrove_interactive$x$data[[i]]$hoverinfo <-
+      "text"
+
+    combined_mangrove_interactive$x$data[[i]]$hovertemplate <-
+      "%{text}<extra></extra>"
+  }
+}
+
 ## Restore date axes
-combined_mangrove_interactive <- combined_mangrove_interactive %>%
+
+date_ticks <- seq(
+  as.Date("2024-10-28"),
+  as.Date("2024-12-02"),
+  by = "7 days"
+)
+
+combined_mangrove_interactive <-
+  combined_mangrove_interactive %>%
   layout(
-    autosize = TRUE,
-    height = 600,
     hovermode = "closest",
     xaxis = list(
       anchor = "y",
+      type = "linear",
       showticklabels = TRUE,
       showline = TRUE,
-      tickformat = "%d %b",
+      tickvals = as.numeric(date_ticks),
+      ticktext = format(date_ticks, "%d %b"),
       title = ""
     ),
-xaxis2 = list(
-  anchor = "y2",
-  type = "linear",
-  showticklabels = TRUE,
-  showline = TRUE,
-  tickvals = as.numeric(seq(
-    as.Date("2024-10-28"),
-    as.Date("2024-12-02"),
-    by = "7 days"
-  )),
-  ticktext = format(seq(
-    as.Date("2024-10-28"),
-    as.Date("2024-12-02"),
-    by = "7 days"
-  ), "%d %b"),
-  title = ""
-),
-    margin = list(
-      l = 85,
-      r = 100,
-      t = 65,
-      b = 65
+    xaxis2 = list(
+      anchor = "y2",
+      type = "linear",
+      showticklabels = TRUE,
+      showline = TRUE,
+      tickvals = as.numeric(date_ticks),
+      ticktext = format(date_ticks, "%d %b"),
+      title = ""
     )
   ) %>%
-  config(
-    displayModeBar = FALSE,
-    responsive = TRUE
-  )
+  config(displayModeBar = FALSE)
 
-combined_mangrove_interactive$width <- "100%"
-combined_mangrove_interactive$height <- 600
-## Rename median distance in hover tooltip
-for (i in seq_along(combined_mangrove_interactive$x$data)) {
-  combined_mangrove_interactive$x$data[[i]]$text <- gsub(
-    "median_distance:",
-    "Median Distance (km):",
-    combined_mangrove_interactive$x$data[[i]]$text,
-    fixed = TRUE
-  )
-}
+## Match dimensions of interactive turbidity graph
+
+combined_mangrove_interactive <- htmlwidgets::onRender(
+  combined_mangrove_interactive,
+  "function(el, x) {
+    el.style.maxWidth = '1100px';
+    el.style.width = '100%';
+    el.style.height = '550px';
+    el.style.margin = '0 auto';
+    Plotly.relayout(el, {height: 550, autosize: true});
+    Plotly.Plots.resize(el);
+  }"
+)
 
 combined_mangrove_interactive
+
 ```
 
 ### Export Combined Interactive Mangrove Heatmap
@@ -1206,7 +1236,7 @@ combined_mangrove_interactive
 ```{r export-combined-mangrove-interactive}
 htmlwidgets::saveWidget(
   combined_mangrove_interactive,
-  here("figures", "mangrove", "Combined_Interactive_Mangrove_Heatmap.html"),
+  here("docs", "Combined_Interactive_Mangrove_Heatmap.html"),
   selfcontained = TRUE,
   background = "white"
 )
