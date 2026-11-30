@@ -1,0 +1,1596 @@
+---
+title: "Inter-nesting Flatback Turtles: Environmental Associations"
+author: "Kaytlin Edwards"
+date: "2026-11-25"
+output:
+  html_document:
+    self_contained: true
+--- 
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE, warning = FALSE, message = FALSE)
+
+library(tidyverse)
+library(here)
+library(janitor)
+library(ggridges)
+```
+
+## Import Cleaned Data
+
+```{r import-cleaned-data}
+turtles_clean <- read_csv(here("outputs", "Turtles_Cleaned.csv"))
+
+zone_order <- c("Low", "Moderate", "High", "Very High")
+
+turtles_clean <- turtles_clean %>%
+  mutate(habitat_use = factor(habitat_use, levels = zone_order))
+```
+
+## Habitat-Use Colour Palette
+
+```{r habitat-colours}
+habitat_colours <- c(
+  "Low" = "#F5E77D",
+  "Moderate" = "#FFAA01",
+  "High" = "#FF5502",
+  "Very High" = "#04C5FE"
+)
+```
+
+## Prepare Environmental Variables
+
+```{r prepare-environmental-data}
+turtles_env <- turtles_clean %>%
+  rename(
+    depth_m = rastervalu,             ## Water depth
+    turbidity = water_turbid_band_1,  ## Water turbidity proxy
+    mangrove_distance_m = mangrove_prox
+  ) %>%
+  mutate(
+    mangrove_distance_km = mangrove_distance_m / 1000
+  )  ## Convert metres to kilometres
+
+turtles_env %>%
+  group_by(turtle_name) %>%
+  summarise(
+    observations = n(),
+    missing_depth = sum(is.na(depth_m)),
+    missing_turbidity = sum(is.na(turbidity)),
+    missing_mangrove = sum(is.na(mangrove_distance_m)),
+    median_depth_m = median(depth_m, na.rm = TRUE),
+    median_turbidity = median(turbidity, na.rm = TRUE),
+    median_mangrove_km = median(mangrove_distance_km, na.rm = TRUE)
+  )
+```
+
+## Water Depth Analysis
+
+### Depth Summary
+
+```{r depth-summary}
+depth_summary <- turtles_env %>%
+  group_by(turtle_name, habitat_use) %>%
+  summarise(
+    observations = n(),
+    min_depth = min(depth_m, na.rm = TRUE),
+    max_depth = max(depth_m, na.rm = TRUE),
+    mean_depth = mean(depth_m, na.rm = TRUE),
+    median_depth = median(depth_m, na.rm = TRUE),
+    sd_depth = sd(depth_m, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+depth_summary
+```
+
+### Depth Distribution by Habitat Use 
+
+```{r depth-boxplot, fig.width=8, fig.height=4.5}
+depth_plot <- ggplot(
+  turtles_env,
+  aes(x = habitat_use, y = depth_m, fill = habitat_use)
+) +
+  geom_boxplot(width = 0.65, alpha = 0.85) +
+  facet_wrap(~turtle_name) +
+  scale_fill_manual(values = habitat_colours) +
+  labs(
+    title = "Water Depth Across Relative Habitat-Use Zones",
+    x = "Relative habitat use",
+    y = "Water depth (m)"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    legend.position = "none",
+    strip.background = element_blank(),
+    strip.text = element_text(face = "bold")
+  )
+
+depth_plot
+```
+
+### Median Depth and Interquartile Range
+
+```{r depth-median-plot, fig.width=8, fig.height=4.5}
+depth_iqr <- turtles_env %>%
+  group_by(turtle_name, habitat_use) %>%
+  summarise(
+    median = median(depth_m, na.rm = TRUE),
+    q25 = quantile(depth_m, 0.25, na.rm = TRUE),
+    q75 = quantile(depth_m, 0.75, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+depth_median_plot <- ggplot(
+  depth_iqr,
+  aes(x = habitat_use, y = median, colour = habitat_use)
+) +
+  geom_linerange(
+    aes(ymin = q25, ymax = q75),
+    linewidth = 2
+  ) +
+  geom_point(size = 5) +
+  facet_wrap(~turtle_name, axes = "all_y", axis.labels = "all_y") +
+  scale_colour_manual(values = habitat_colours) +
+  scale_y_continuous(limits = c(0, NA)) +
+  labs(
+    title = "Water Depth Across Relative Habitat-Use Zones",
+    subtitle = "Median and interquartile range",
+    x = "Relative habitat use",
+    y = "Water depth (m)"
+  ) +
+theme_classic(base_size = 12) +
+theme(
+  legend.position = "none",
+  strip.background = element_blank(),
+  strip.text = element_text(face = "bold", size = 12),
+  panel.spacing = grid::unit(1.5, "cm"),
+  axis.line = element_line(colour = "black", linewidth = 0.5),
+  
+  panel.grid.major = element_line(colour  = "#F0F8FC", linewidth = 0.6),
+  panel.grid.minor = element_line(colour  = "#F0F8FC", linewidth = 0.3)
+)
+depth_median_plot
+```
+### Export Median Depth Comparisons
+
+```{r export-depth-median}
+ggsave(
+  here("figures", "Depth_Median_Comparison.png"),
+  plot = depth_median_plot,
+  width = 9,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+```
+### Comparative Water Depth Distribution
+
+```{r depth-density-comparison, fig.width=8, fig.height=4.5}
+depth_density_plot <- ggplot(
+  turtles_env,
+  aes(x = depth_m, fill = turtle_name, colour = turtle_name)
+) +
+  geom_density(
+    alpha = 0.3,
+    linewidth = 1,
+    bounds = c(0, Inf)
+  ) +
+scale_fill_manual(
+  values = c("Josekeligh" = "#168B9E", "Mango" = "#6B9E48")
+) +
+scale_colour_manual(
+  values = c("Josekeligh" = "#168B9E", "Mango" = "#6B9E48")
+) +
+  scale_x_continuous(breaks = seq(0, 30, 5)) +
+  labs(
+    title = "What Water Depths Do Flatback Turtles Frequent?",
+    x = "Water depth (m)",
+    y = "Relative density",
+    fill = NULL,
+    colour = NULL
+  ) +
+theme_classic(base_size = 12) +
+theme(
+  legend.position = "bottom",
+  plot.title = element_text(hjust = 0.5, face = "bold"),
+  panel.background = element_rect(fill = "white", colour = NA),
+  axis.line = element_line(colour = "black", linewidth = 0.5),
+  panel.grid.major = element_line(colour = "#F0F8FC", linewidth = 0.6),
+  panel.grid.minor = element_line(colour = "#F0F8FC", linewidth = 0.3)
+)
+
+depth_density_plot
+```
+```{r export-density_depth-figure}
+## Export density comparison
+ggsave(
+  here("figures", "Depth_Density_Comparison.png"),
+  plot = depth_density_plot,
+  width = 8,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+```
+### Combined Depth Heatmap
+
+```{r combined-depth-heatmap, fig.width=15, fig.height=9}
+depth_combined <- turtles_clean %>%
+  mutate(
+    turtle_name = factor(
+      case_when(
+        turtleid == 267829 ~ "Joskeleigh",
+        turtleid == 267837 ~ "Mango"
+      ),
+      levels = c("Joskeleigh", "Mango")
+    ),
+    tracking_day = as.Date(datetime),
+    depth_m = rastervalu
+  ) %>%
+  filter(!is.na(depth_m), !is.na(tracking_day),
+         depth_m >= 0)
+
+## Group observations into daily 2 m depth bins
+depth_tiles <- depth_combined %>%
+  mutate(depth_bin = floor(depth_m / 2) * 2 + 1) %>%
+  count(turtle_name, tracking_day, depth_bin,
+        name = "observations")
+
+## Calculate daily median depth
+depth_daily <- depth_combined %>%
+  group_by(turtle_name, tracking_day) %>%
+  summarise(
+    median_depth = median(depth_m),
+    .groups = "drop"
+  )
+
+## Identify clutch interval boundaries
+depth_clutches <- depth_combined %>%
+  filter(!is.na(clutch_interval)) %>%
+  group_by(turtle_name, clutch_interval) %>%
+  summarise(
+    start = min(tracking_day),
+    end = max(tracking_day),
+    midpoint = start + (end - start) / 2,
+    .groups = "drop"
+  ) %>%
+  arrange(turtle_name, start)
+
+depth_dividers <- depth_clutches %>%
+  group_by(turtle_name) %>%
+  slice(-1) %>%
+  ungroup()
+
+## Create combined heatmap
+combined_depth_heatmap <- ggplot() +
+  geom_tile(
+    data = depth_tiles,
+    aes(
+      x = tracking_day,
+      y = depth_bin,
+      fill = observations
+    ),
+    width = 0.98,
+    height = 1.98
+  ) +
+  geom_smooth(
+    data = depth_daily,
+    aes(
+      x = tracking_day,
+      y = median_depth,
+      group = turtle_name
+    ),
+    method = "loess",
+    span = 0.25,
+    se = FALSE,
+    colour = "#234C5C",
+    linewidth = 1
+  ) +
+  geom_vline(
+    data = depth_dividers,
+    aes(xintercept = start),
+    colour = "#536878",
+    linetype = "dashed",
+    linewidth = 0.7
+  ) +
+  geom_text(
+    data = depth_clutches,
+    aes(
+      x = midpoint,
+      y = -2,
+      label = paste("Clutch interval", clutch_interval)
+    ),
+    colour = "#168B9E",
+    fontface = "bold",
+    size = 3.5
+  ) +
+  facet_wrap(
+    ~turtle_name,
+    ncol = 1,
+    axes = "all_x",
+    axis.labels = "all_x"
+  ) +
+  scale_fill_gradientn(
+    colours = c(
+      "#E1F3F5",
+      "#B4DDE3",
+      "#69B5C3",
+      "#168B9E",
+      "#084C60"
+    ),
+    name = "Observations"
+  ) +
+  scale_x_date(
+    date_breaks = "1 week",
+    date_labels = "%d %b"
+  ) +
+  scale_y_reverse(
+    limits = c(28, -4),
+    breaks = seq(0, 25, 5)
+  ) +
+  labs(
+    title = "Water Depth Across Clutch Intervals",
+    subtitle = "Daily distribution of tracking observations",
+    x = "Date",
+    y = "Water depth (m)"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5),
+    strip.background = element_blank(),
+    strip.text = element_text(face = "bold", size = 12),
+    legend.position = "right",
+    panel.spacing = grid::unit(0.8, "lines"),
+    panel.grid.major = element_line(
+      colour = "#F0F8FC", linewidth = 0.6
+    ),
+    panel.grid.minor = element_blank(),
+    axis.line = element_line(
+      colour = "black", linewidth = 0.5
+    )
+  )
+
+combined_depth_heatmap
+```
+```{r combined-interactive-depth, fig.width=15, fig.height=9, out.width="100%"}
+library(plotly)
+
+## Create interactive heatmap
+combined_depth_interactive <- ggplotly(
+  combined_depth_heatmap,
+  height = 700
+)
+
+combined_depth_interactive <- 
+  plotly_build(combined_depth_interactive)
+
+## Format axes and hover information
+for (i in seq_along(combined_depth_interactive$x$data)) {
+
+  trace <- combined_depth_interactive$x$data[[i]]
+
+  ## Identify turtle and assign separate x-axis
+  if (identical(trace$yaxis, "y2")) {
+    turtle <- "Mango"
+    trace$xaxis <- "x2"
+  } else {
+    turtle <- "Joskeleigh"
+    trace$xaxis <- "x"
+  }
+
+  ## Format trend line hover information
+  if (identical(trace$mode, "lines") &&
+      length(trace$x) > 10) {
+
+    dates <- if (is.numeric(trace$x)) {
+      as.Date(trace$x, origin = "1970-01-01")
+    } else {
+      as.Date(trace$x)
+    }
+
+    trace$text <- paste0(
+      "<b>", turtle, "</b><br>",
+      "Date: ", format(dates, "%d %B %Y"), "<br>",
+      "Smoothed median depth: ",
+      sprintf("%.2f", abs(trace$y)), " m"
+    )
+
+    trace$hoverinfo <- "text"
+    trace$hovertemplate <- "%{text}<extra></extra>"
+  }
+
+  combined_depth_interactive$x$data[[i]] <- trace
+}
+
+## Create second date axis
+combined_depth_interactive$x$layout$xaxis2 <-
+  combined_depth_interactive$x$layout$xaxis
+
+## Joskeleigh's date axis
+combined_depth_interactive$x$layout$xaxis$anchor <- "y"
+combined_depth_interactive$x$layout$xaxis$visible <- TRUE
+combined_depth_interactive$x$layout$xaxis$showticklabels <- TRUE
+combined_depth_interactive$x$layout$xaxis$showline <- TRUE
+combined_depth_interactive$x$layout$xaxis$tickformat <- "%d %b"
+combined_depth_interactive$x$layout$xaxis$title <- list(text = "")
+
+## Mango's date axis
+combined_depth_interactive$x$layout$xaxis2$anchor <- "y2"
+combined_depth_interactive$x$layout$xaxis2$visible <- TRUE
+combined_depth_interactive$x$layout$xaxis2$showticklabels <- TRUE
+combined_depth_interactive$x$layout$xaxis2$showline <- TRUE
+combined_depth_interactive$x$layout$xaxis2$tickformat <- "%d %b"
+combined_depth_interactive$x$layout$xaxis2$matches <- "x"
+combined_depth_interactive$x$layout$xaxis2$title <- list(text = "")
+
+## Responsive graph dimensions
+combined_depth_interactive$width <- NULL
+combined_depth_interactive$x$layout$width <- NULL
+combined_depth_interactive$height <- 500
+combined_depth_interactive$x$layout$height <- 500
+combined_depth_interactive$x$layout$autosize <- TRUE
+
+## Increase spacing between graphs
+combined_depth_interactive$x$layout$yaxis$domain <- c(0.62, 1)
+combined_depth_interactive$x$layout$yaxis2$domain <- c(0, 0.38)
+
+## Graph margins
+combined_depth_interactive$x$layout$margin <- list(
+  l = 60,
+  r = 100,
+  t = 75,
+  b = 55
+)
+
+## Final interactive configuration
+combined_depth_interactive <-
+  combined_depth_interactive %>%
+  layout(hovermode = "closest") %>%
+  config(
+    displayModeBar = FALSE,
+    responsive = TRUE
+  )
+combined_depth_interactive <- htmlwidgets::onRender(
+  combined_depth_interactive,
+  "function(el, x) {
+    el.style.maxWidth = '1100px';
+    el.style.margin = '0 auto';
+    Plotly.Plots.resize(el);
+  }"
+)
+combined_depth_interactive
+```
+
+### Export Combined Interactive Depth Heatmap
+
+```{r export-combined-depth-final, fig.width=15, fig.height=9, out.width="100%"}
+dir.create(
+  here("figures", "depth_final"),
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+htmlwidgets::saveWidget(
+  combined_depth_interactive,
+  here("figures", "depth_final", "Combined_Interactive_Depth_Heatmap.html"),
+  selfcontained = TRUE
+)
+```
+
+### Export Combined Static Depth Heatmap
+
+```{r export-combined-static-depth}
+dir.create(
+  here("figures", "depth_final"),
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+ggsave(
+  filename = here("figures", "depth_final", "Combined_Depth_Heatmap.png"),
+  plot = combined_depth_heatmap,
+  width = 14,
+  height = 7,
+  dpi = 300,
+  bg = "white"
+)
+```
+
+## Water Turbidity
+
+### Turbidity Summary Statistics
+
+```{r turbidity-summary}
+turbidity_summary <- turtles_env %>%
+  group_by(turtle_name) %>%
+  summarise(
+    observations = n(),
+    minimum = min(turbidity, na.rm = TRUE),
+    maximum = max(turbidity, na.rm = TRUE),
+    mean = mean(turbidity, na.rm = TRUE),
+    median = median(turbidity, na.rm = TRUE),
+    sd = sd(turbidity, na.rm = TRUE),
+    q25 = quantile(turbidity, 0.25, na.rm = TRUE),
+    q75 = quantile(turbidity, 0.75, na.rm = TRUE),
+    .groups = "drop"
+  )
+
+turbidity_summary
+```
+
+### Turbidity Distribution Comparison
+
+```{r turbidity-density-comparison, fig.width=9, fig.height=5}
+turbidity_density_plot <- ggplot(
+  turtles_env,
+  aes(x = turbidity, fill = turtle_name, colour = turtle_name)
+) +
+  geom_density(alpha = 0.3, linewidth = 1) +
+  scale_fill_manual(values = c(
+    "Josekeligh" = "#168B9E",
+    "Joskeleigh" = "#168B9E",
+    "Mango" = "#76A34F"
+  )) +
+  scale_colour_manual(values = c(
+    "Josekeligh" = "#168B9E",
+    "Joskeleigh" = "#168B9E",
+    "Mango" = "#76A34F"
+  )) +
+  labs(
+    title = "Do Flatback Turtles Frequent Waters of Different Turbidity?",
+    x = "Water turbidity proxy",
+    y = "Relative density",
+    fill = NULL,
+    colour = NULL
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    legend.position = "bottom",
+    axis.line = element_line(colour = "black", linewidth = 0.5),
+    panel.grid.major = element_line(colour = "#F0F8FC", linewidth = 0.6),
+    panel.grid.minor = element_line(colour = "#F0F8FC", linewidth = 0.3)
+  )
+
+turbidity_density_plot
+```
+
+```{r turbidity-time-series, fig.width=12, fig.height=5}
+library(plotly)
+
+turbidity_temporal <- turtles_clean %>%
+  filter(!is.na(water_turbid_band_1)) %>%
+  mutate(
+    datetime = as.POSIXct(datetime),
+    turtle_name = if_else(
+      turtleid == 267829, "Joskeleigh", "Mango"
+    ),
+    turbidity = water_turbid_band_1
+  ) %>%
+  arrange(turtle_name, datetime)
+
+turbidity_time_plot <- ggplot(
+  turbidity_temporal,
+  aes(
+    x = datetime,
+    y = turbidity,
+    colour = turtle_name
+  )
+) +
+  geom_line(linewidth = 0.8, alpha = 0.85) +
+  scale_colour_manual(values = c(
+    "Joskeleigh" = "#168B9E",
+    "Mango" = "#78A64B"
+  )) +
+  scale_x_datetime(
+    date_breaks = "1 week",
+    date_labels = "%d %b"
+  ) +
+  labs(
+    title = "Water Turbidity Throughout the Inter-nesting Period",
+    x = "Date",
+    y = "Water turbidity proxy",
+    colour = NULL
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    legend.position = "bottom",
+    panel.background = element_rect(fill = "white", colour = NA),
+    axis.line = element_line(colour = "black", linewidth = 0.5),
+    panel.grid.major = element_line(colour = "#F0F8FC", linewidth = 0.6),
+    panel.grid.minor = element_line(colour = "#F0F8FC", linewidth = 0.3)
+  )
+
+turbidity_time_plot
+```
+
+```{r interactive-turbidity,fig.width=12, fig.height=5}
+turbidity_interactive <- ggplotly(
+  turbidity_time_plot +
+    aes(
+      group = turtle_name,
+      text = paste0(
+        "<b>", turtle_name, "</b>",
+        "<br>Date: ", format(datetime, "%d %B %Y"),
+        "<br>Turbidity proxy: ", sprintf("%.4f", turbidity)
+      )
+    ),
+  tooltip = "text"
+)
+
+turbidity_interactive <- turbidity_interactive %>%
+  config(displayModeBar = FALSE)
+turbidity_interactive <- htmlwidgets::onRender(
+  turbidity_interactive,
+  "function(el, x) {
+    el.style.maxWidth = '1100px';
+    el.style.width = '100%';
+    el.style.height = '450px';
+    el.style.margin = '0 auto';
+    Plotly.relayout(el, {height: 450, autosize: true});
+    Plotly.Plots.resize(el);
+  }"
+)
+
+turbidity_interactive
+```
+
+```{r export-turbidity-figures}
+## Export density comparison
+ggsave(
+  here("figures", "Turbidity_Density_Comparison.png"),
+  plot = turbidity_density_plot,
+  width = 8,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+
+## Export static time-series graph
+ggsave(
+  here("figures", "Turbidity_Time_Series.png"),
+  plot = turbidity_time_plot,
+  width = 12,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+
+## Export interactive time-series graph
+htmlwidgets::saveWidget(
+  turbidity_interactive,
+  file = here("figures", "Interactive_Turbidity_Time_Series.html"),
+  selfcontained = FALSE
+)
+```
+
+
+### Combined Turbidity Heatmap
+
+```{r combined-turbidity-heatmap, fig.width=15, fig.height=9}
+library(plotly)
+
+turbidity_combined <- turtles_clean %>%
+  mutate(
+    turtle_name = factor(
+      case_when(
+        turtleid == 267829 ~ "Joskeleigh",
+        turtleid == 267837 ~ "Mango"
+      ),
+      levels = c("Joskeleigh", "Mango")
+    ),
+    tracking_day = as.Date(datetime),
+    turbidity = water_turbid_band_1
+  ) %>%
+  filter(!is.na(turbidity), !is.na(tracking_day))
+
+## Group observations into daily turbidity bins
+turbidity_tiles <- turbidity_combined %>%
+  mutate(turbidity_bin = floor(turbidity / 0.005) * 0.005 + 0.0025) %>%
+  count(turtle_name, tracking_day, turbidity_bin,
+        name = "observations")
+
+## Calculate daily median turbidity
+turbidity_daily <- turbidity_combined %>%
+  group_by(turtle_name, tracking_day) %>%
+  summarise(
+    median_turbidity = median(turbidity),
+    .groups = "drop"
+  )
+
+## Identify clutch interval boundaries
+turbidity_clutches <- turbidity_combined %>%
+  filter(!is.na(clutch_interval)) %>%
+  group_by(turtle_name, clutch_interval) %>%
+  summarise(
+    start = min(tracking_day),
+    end = max(tracking_day),
+    midpoint = start + (end - start) / 2,
+    .groups = "drop"
+  ) %>%
+  arrange(turtle_name, start)
+
+turbidity_dividers <- turbidity_clutches %>%
+  group_by(turtle_name) %>%
+  slice(-1) %>%
+  ungroup()
+
+## Create combined heatmap
+combined_turbidity_heatmap <- ggplot() +
+  geom_tile(
+    data = turbidity_tiles,
+    aes(
+      x = tracking_day,
+      y = turbidity_bin,
+      fill = observations
+    ),
+    width = 0.98,
+    height = 0.0049
+  ) +
+  geom_smooth(
+    data = turbidity_daily,
+    aes(
+      x = tracking_day,
+      y = median_turbidity,
+      group = turtle_name
+    ),
+    method = "loess",
+    span = 0.25,
+    se = FALSE,
+    colour = "#62452E",
+    linewidth = 1
+  ) +
+  geom_vline(
+    data = turbidity_dividers,
+    aes(xintercept = start),
+    colour = "#536878",
+    linetype = "dashed",
+    linewidth = 0.7
+  ) +
+  geom_text(
+    data = turbidity_clutches,
+    aes(
+      x = midpoint,
+      y = 0.092,
+      label = paste("Clutch interval", clutch_interval)
+    ),
+    colour = "#977553",
+    fontface = "bold",
+    size = 3.5
+  ) +
+  facet_wrap(
+  ~turtle_name,
+  ncol = 1,
+  axes = "all_x",
+  axis.labels = "all_x"
+) +
+  scale_fill_gradientn(
+    colours = c(
+      "#F5EFE3",
+      "#DDC8A5",
+      "#B69568",
+      "#8C6842",
+      "#50351F"
+    ),
+    name = "Observations"
+  ) +
+  scale_x_date(
+    date_breaks = "1 week",
+    date_labels = "%d %b"
+  ) +
+  scale_y_continuous(
+    limits = c(0, 0.10),
+    breaks = seq(0, 0.08, 0.02)
+  ) +
+  labs(
+    title = "Water Turbidity Across Clutch Intervals",
+    subtitle = "Daily distribution of tracking observations",
+    x = "Date",
+    y = "Water turbidity proxy"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(hjust = 0.5, face = "bold"),
+    plot.subtitle = element_text(hjust = 0.5),
+    strip.background = element_blank(),
+    strip.text = element_text(face = "bold", size = 12),
+    legend.position = "right",
+    panel.spacing = grid::unit(1.5, "lines"),
+    panel.grid.major = element_line(
+      colour = "#F0F8FC", linewidth = 0.6
+    ),
+    panel.grid.minor = element_blank(),
+    axis.line = element_line(
+      colour = "black", linewidth = 0.5
+    )
+  )
+combined_turbidity_interactive <- htmlwidgets::onRender(
+  combined_turbidity_interactive,
+  "function(el, x) {
+    el.style.maxWidth = '1100px';
+    el.style.width = '100%';
+    el.style.height = '550px';
+    el.style.margin = '0 auto';
+    Plotly.relayout(el, {height: 550, autosize: true});
+    Plotly.Plots.resize(el);
+  }"
+)
+combined_turbidity_interactive
+```
+
+### Combined Interactive Turbidity Heatmap
+
+```{r combined-interactive-turbidity, fig.width=15, fig.height=9}
+combined_turbidity_interactive <- ggplotly(
+  combined_turbidity_heatmap,
+  width = 1100,
+  height = 550
+)
+
+## Format interactive hover information
+for (i in seq_along(combined_turbidity_interactive$x$data)) {
+
+  trace <- combined_turbidity_interactive$x$data[[i]]
+
+  if (identical(trace$mode, "lines") &&
+      length(trace$x) > 10) {
+
+    dates <- if (is.numeric(trace$x)) {
+      as.Date(trace$x, origin = "1970-01-01")
+    } else {
+      as.Date(trace$x)
+    }
+
+    turtle <- if (is.null(trace$xaxis) ||
+                  trace$xaxis == "x") {
+      "Joskeleigh"
+    } else {
+      "Mango"
+    }
+
+    combined_turbidity_interactive$x$data[[i]]$text <-
+      paste0(
+        "<b>", turtle, "</b><br>",
+        "Date: ", format(dates, "%d %B %Y"), "<br>",
+        "Median turbidity: ", sprintf("%.4f", trace$y)
+      )
+
+    combined_turbidity_interactive$x$data[[i]]$hoverinfo <-
+      "text"
+
+    combined_turbidity_interactive$x$data[[i]]$hovertemplate <-
+      "%{text}<extra></extra>"
+  }
+}
+
+combined_turbidity_interactive <- 
+  combined_turbidity_interactive %>%
+  layout(hovermode = "closest") %>%
+  config(displayModeBar = FALSE)
+combined_turbidity_interactive <- htmlwidgets::onRender(
+  combined_turbidity_interactive,
+  "function(el, x) {
+    el.style.maxWidth = '1100px';
+    el.style.width = '100%';
+    el.style.height = '550px';
+    el.style.margin = '0 auto';
+    Plotly.relayout(el, {height: 550, autosize: true});
+    Plotly.Plots.resize(el);
+  }"
+)
+
+combined_turbidity_interactive
+```
+
+
+### Export Combined Turbidity Heatmap
+
+```{r export-combined-turbidity}
+## Export interactive HTML
+htmlwidgets::saveWidget(
+  combined_turbidity_interactive,
+  file = here(
+    "figures", "turbidity",
+    "Combined_Interactive_Turbidity_Heatmap.html"
+  ),
+  selfcontained = TRUE
+)
+
+## Export static PNG
+ggsave(
+  here(
+    "figures", "turbidity",
+    "Combined_Turbidity_Heatmap.png"
+  ),
+  plot = combined_turbidity_heatmap,
+  width = 14,
+  height = 7,
+  dpi = 300,
+  bg = "white"
+)
+```
+
+
+
+## Mangrove Proximity
+
+### Mangrove Proximity Summary Statistics
+## Mangrove Proximity
+
+### Mangrove Proximity Summary Statistics
+
+```{r mangrove-summary}
+mangrove_summary <- turtles_env %>%
+  filter(!is.na(mangrove_distance_km),
+         mangrove_distance_km >= 0) %>%
+  group_by(turtle_name) %>%
+  summarise(
+    observations = n(),
+    min_km = min(mangrove_distance_km),
+    max_km = max(mangrove_distance_km),
+    mean_km = mean(mangrove_distance_km),
+    median_km = median(mangrove_distance_km),
+    sd_km = sd(mangrove_distance_km),
+    q25_km = quantile(mangrove_distance_km, 0.25),
+    q75_km = quantile(mangrove_distance_km, 0.75),
+    .groups = "drop"
+  )
+
+knitr::kable(mangrove_summary, digits = 2)
+```
+
+### Mangrove Proximity Density Comparison
+
+```{r mangrove-density, fig.width=8, fig.height=5}
+mangrove_density_plot <- turtles_env %>%
+  filter(!is.na(mangrove_distance_km),
+         mangrove_distance_km >= 0) %>%
+  ggplot(aes(
+    x = mangrove_distance_km,
+    fill = turtle_name,
+    colour = turtle_name
+  )) +
+  geom_density(alpha = 0.25, linewidth = 1,
+               bounds = c(0, Inf)) +
+  scale_fill_manual(values = c(
+    "Josekeligh" = "#3598A8",
+    "Mango" = "#8CB45E"
+  )) +
+  scale_colour_manual(values = c(
+    "Josekeligh" = "#3598A8",
+    "Mango" = "#8CB45E"
+  )) +
+  labs(
+    title = "Mangrove Proximity During the Inter-nesting Period",
+    x = "Distance from mangroves (km)",
+    y = "Density",
+    fill = NULL,
+    colour = NULL
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", hjust = 0.5),
+    legend.position = "bottom"
+  )
+
+mangrove_density_plot
+```
+### Export Mangrove Proximity Density Comparison
+
+```{r export-mangrove-density}
+dir.create(
+  here("figures", "mangrove"),
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+ggsave(
+  here("figures", "mangrove", "Mangrove_Density_Comparison.png"),
+  plot = mangrove_density_plot,
+  width = 8,
+  height = 5,
+  dpi = 300,
+  bg = "white"
+)
+```
+
+
+
+
+### Mangrove Proximity Across Clutch Intervals
+
+```{r combined-mangrove-heatmap, fig.width=15, fig.height=9, out.width="100%"}
+mangrove_temporal <- turtles_env %>%
+  filter(
+    !is.na(mangrove_distance_km),
+    mangrove_distance_km >= 0,
+    clutch_interval %in% c(2, 3)
+  ) %>%
+  mutate(
+    date = as.Date(datetime)
+  )
+
+## Group observations into daily distance bins
+mangrove_tiles <- mangrove_temporal %>%
+  mutate(distance_bin = floor(mangrove_distance_km)) %>%
+  count(turtle_name, date, distance_bin, name = "observations")
+
+## Calculate daily median distance
+mangrove_daily <- mangrove_temporal %>%
+  group_by(turtle_name, date) %>%
+  summarise(
+    median_distance = median(mangrove_distance_km),
+    .groups = "drop"
+  )
+
+## Identify clutch interval boundaries
+mangrove_dividers <- mangrove_temporal %>%
+  filter(clutch_interval == 3) %>%
+  group_by(turtle_name) %>%
+  summarise(
+    divider = min(date),
+    .groups = "drop"
+  )
+
+## Position clutch interval labels
+mangrove_labels <- mangrove_temporal %>%
+  group_by(turtle_name, clutch_interval) %>%
+  summarise(
+    label_date = min(date) + floor(as.numeric(max(date) - min(date)) / 2),
+    .groups = "drop"
+  ) %>%
+  mutate(
+    label = paste("Clutch interval", clutch_interval)
+  )
+
+## Create combined heatmap
+combined_mangrove_plot <- ggplot() +
+  geom_tile(
+    data = mangrove_tiles,
+    aes(
+      x = date,
+      y = distance_bin + 0.5,
+      fill = observations
+    ),
+    width = 1,
+    height = 1
+  ) +
+  geom_smooth(
+    data = mangrove_daily,
+    aes(x = date, y = median_distance),
+    method = "loess",
+    span = 0.25,
+    se = FALSE,
+    colour = "#315B35",
+    linewidth = 1.2
+  ) +
+  geom_vline(
+    data = mangrove_dividers,
+    aes(xintercept = divider),
+    linetype = "dashed",
+    colour = "#526779",
+    linewidth = 0.7
+  ) +
+  geom_text(
+    data = mangrove_labels,
+    aes(x = label_date, y = 16, label = label),
+    colour = "#62854D",
+    size = 3.8
+  ) +
+  facet_wrap(
+    ~ turtle_name,
+    ncol = 1
+  ) +
+  scale_fill_gradientn(
+    colours = c(
+      "#EDF3E7",
+      "#C3D9AC",
+      "#85AD69",
+      "#487D40",
+      "#254B2B"
+    ),
+    name = "Observations"
+  ) +
+  scale_x_date(
+    date_breaks = "1 week",
+    date_labels = "%d %b"
+  ) +
+  scale_y_continuous(
+    breaks = seq(0, 15, 5),
+    limits = c(0, 17)
+  ) +
+  labs(
+    title = "Mangrove Proximity Across Clutch Intervals",
+    x = "Date",
+    y = "Distance from mangroves (km)"
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      hjust = 0.5
+    ),
+    strip.background = element_blank(),
+    strip.text = element_text(size = 12),
+    panel.spacing = grid::unit(3, "lines"),
+    panel.grid.major = element_line(
+      colour = "#EDF4F5",
+      linewidth = 0.4
+    ),
+    legend.position = "right"
+  )
+
+combined_mangrove_plot
+```
+
+### Interactive Mangrove Proximity Heatmap
+```{r combined-interactive-mangrove, fig.width=15, fig.height=9, out.width="100%"}
+combined_mangrove_interactive <- ggplotly(
+  combined_mangrove_plot,
+  tooltip = c("x", "y", "fill")
+)
+
+combined_mangrove_interactive <- plotly_build(
+  combined_mangrove_interactive
+)
+
+## Assign separate x-axes to each turtle
+for (i in seq_along(combined_mangrove_interactive$x$data)) {
+  if (identical(combined_mangrove_interactive$x$data[[i]]$yaxis, "y2")) {
+    combined_mangrove_interactive$x$data[[i]]$xaxis <- "x2"
+  }
+}
+
+## Restore date axes
+combined_mangrove_interactive <- combined_mangrove_interactive %>%
+  layout(
+    autosize = TRUE,
+    height = 600,
+    hovermode = "closest",
+    xaxis = list(
+      anchor = "y",
+      showticklabels = TRUE,
+      showline = TRUE,
+      tickformat = "%d %b",
+      title = ""
+    ),
+xaxis2 = list(
+  anchor = "y2",
+  type = "linear",
+  showticklabels = TRUE,
+  showline = TRUE,
+  tickvals = as.numeric(seq(
+    as.Date("2024-10-28"),
+    as.Date("2024-12-02"),
+    by = "7 days"
+  )),
+  ticktext = format(seq(
+    as.Date("2024-10-28"),
+    as.Date("2024-12-02"),
+    by = "7 days"
+  ), "%d %b"),
+  title = ""
+),
+    margin = list(
+      l = 85,
+      r = 100,
+      t = 65,
+      b = 65
+    )
+  ) %>%
+  config(
+    displayModeBar = FALSE,
+    responsive = TRUE
+  )
+
+combined_mangrove_interactive$width <- "100%"
+combined_mangrove_interactive$height <- 600
+## Rename median distance in hover tooltip
+for (i in seq_along(combined_mangrove_interactive$x$data)) {
+  combined_mangrove_interactive$x$data[[i]]$text <- gsub(
+    "median_distance:",
+    "Median Distance (km):",
+    combined_mangrove_interactive$x$data[[i]]$text,
+    fixed = TRUE
+  )
+}
+
+combined_mangrove_interactive
+```
+
+### Export Combined Interactive Mangrove Heatmap
+
+```{r export-combined-mangrove-interactive}
+htmlwidgets::saveWidget(
+  combined_mangrove_interactive,
+  here("figures", "mangrove", "Combined_Interactive_Mangrove_Heatmap.html"),
+  selfcontained = TRUE,
+  background = "white"
+)
+```
+
+### Export Combined Static Mangrove Heatmap
+
+```{r export-combined-mangrove-static}
+ggsave(
+  here("figures", "mangrove", "Combined_Mangrove_Heatmap.png"),
+  plot = combined_mangrove_plot,
+  width = 10,
+  height = 6,
+  dpi = 300,
+  bg = "white"
+)
+```
+
+## Environmental Characteristics of Relative Habitat Use Zones
+
+### Joskeleigh
+
+#### Water Depth
+```{r joskeleigh-zonal-depth}
+knitr::kable(josekeligh_depth, digits = 3)
+```
+#### Water Turbidity
+
+```{r joskeleigh-zonal-turbidity}
+knitr::kable(josekeligh_turbidity, digits = 4)
+```
+
+#### Mangrove Proximity
+
+```{r joskeleigh-zonal-mangrove}
+knitr::kable(josekeligh_mangrove, digits = 3)
+```
+
+#### Environmental Profile Heatmap
+
+```{r joskeleigh-environmental-profile-data}
+joskeleigh_profile <- bind_rows(
+  josekeligh_depth %>%
+    mutate(environment = "Water Depth (m)"),
+  josekeligh_turbidity %>%
+    mutate(environment = "Water Turbidity"),
+  josekeligh_mangrove %>%
+    mutate(environment = "Mangrove Distance (km)",
+           mean = mean / 1000)
+) %>%
+  mutate(
+    habitat_use = factor(
+      value,
+      levels = 1:4,
+      labels = c("Low", "Moderate", "High", "Very High")
+    )
+  ) %>%
+  group_by(environment) %>%
+  mutate(
+    relative_value = scales::rescale(mean), ## Scale colours within each variable
+    label = if_else(
+      environment == "Water Turbidity",
+      sprintf("%.4f", mean),
+      sprintf("%.2f", mean)
+    )
+  ) %>%
+  ungroup()
+
+joskeleigh_profile
+```
+
+
+
+```{r joskeleigh-environmental-profile-heatmap, fig.width=8, fig.height=4}
+library(ggnewscale)
+
+## Rank environmental values within each variable
+joskeleigh_profile <- joskeleigh_profile %>%
+  group_by(environment) %>%
+  mutate(colour_rank = factor(dense_rank(mean), levels = 1:4)) %>%
+  ungroup()
+
+joskeleigh_profile_plot <- ggplot(
+  joskeleigh_profile,
+  aes(x = habitat_use, y = environment)
+) +
+
+  ## Water depth - ocean blue
+  geom_tile(
+    data = filter(joskeleigh_profile, environment == "Water Depth (m)"),
+    aes(fill = colour_rank),
+    colour = "white", linewidth = 2
+  ) +
+  scale_fill_manual(
+    values = c("#E0F3FC", "#BCE1F3", "#91CDE8", "#5BAFD5"),
+    guide = "none"
+  ) +
+
+  new_scale_fill() +
+
+  ## Water turbidity - golden brown
+  geom_tile(
+    data = filter(joskeleigh_profile, environment == "Water Turbidity"),
+    aes(fill = colour_rank),
+    colour = "white", linewidth = 2
+  ) +
+  scale_fill_manual(
+    values = c("#FFE8A3", "#D7B676", "#B28A50", "#75451F"),
+    guide = "none"
+  ) +
+
+  new_scale_fill() +
+
+  ## Mangrove distance - tropical leaf green
+  geom_tile(
+    data = filter(joskeleigh_profile, environment == "Mangrove Distance (km)"),
+    aes(fill = colour_rank),
+    colour = "white", linewidth = 2
+  ) +
+  scale_fill_manual(
+    values = c("#EDF3DB", "#D5E5B5", "#A9C78A", "#85AC65"),
+    guide = "none"
+  ) +
+
+  ## Mean value labels
+  geom_text(
+    aes(
+      label = label,
+      colour = environment == "Water Turbidity" & colour_rank == "4"
+    ),
+    size = 4.5,
+    fontface = "bold"
+  ) +
+  scale_colour_manual(
+    values = c("TRUE" = "white", "FALSE" = "#34434A"),
+    guide = "none"
+  ) +
+
+  ## Axis arrangement
+  scale_y_discrete(
+    limits = c(
+      "Mangrove Distance (km)",
+      "Water Turbidity",
+      "Water Depth (m)"
+    )
+  ) +
+  scale_x_discrete(position = "top") +
+
+  labs(
+    title = "Joskeleigh — Environmental Profile",
+    subtitle = "Mean environmental conditions by relative habitat use",
+    caption = "Colour intensity represents the rank of mean values within each variable.",
+    x = NULL,
+    y = NULL
+  ) +
+
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid = element_blank(),
+    axis.text.x = element_text(face = "bold"),
+    axis.text.y = element_text(face = "bold"),
+    plot.title = element_text(face = "bold"),
+    plot.subtitle = element_text(colour = "grey40"),
+    plot.caption = element_text(
+      colour = "grey50",
+      size = 9,
+      hjust = 0
+    )
+  )
+
+joskeleigh_profile_plot
+```
+
+#### Export Environmental Profile Heatmap
+
+
+```{r export-joskeleigh-environmental-profile}
+dir.create(
+  here("figures", "envir_profiles"),
+  showWarnings = FALSE,
+  recursive = TRUE
+)
+
+ggsave(
+  here("figures", "envir_profiles", "Joskeleigh_Environmental_Profile.png"),
+  plot = joskeleigh_profile_plot +
+    theme(
+      plot.background = element_rect(fill = "transparent", colour = NA),
+      panel.background = element_rect(fill = "transparent", colour = NA)
+    ),
+  width = 8,
+  height = 4,
+  dpi = 300,
+  bg = "transparent"
+)
+```
+
+
+
+### Mango
+
+#### Water Depth
+
+```{r mango-zonal-depth}
+knitr::kable(mango_depth, digits = 3)
+```
+
+#### Water Turbidity
+
+```{r mango-zonal-turbidity}
+knitr::kable(mango_turbidity, digits = 4)
+```
+
+#### Mangrove Proximity
+
+```{r mango-zonal-mangrove}
+knitr::kable(mango_mangrove, digits = 3)
+```
+
+#### Environmental Profile Heatmap
+
+```{r mango-environmental-profile-data}
+mango_profile <- bind_rows(
+  mango_depth %>%
+    mutate(environment = "Water Depth (m)"),
+  mango_turbidity %>%
+    mutate(environment = "Water Turbidity"),
+  mango_mangrove %>%
+    mutate(environment = "Mangrove Distance (km)",
+           mean = mean / 1000)
+) %>%
+  mutate(
+    habitat_use = factor(
+      value,
+      levels = 1:4,
+      labels = c("Low", "Moderate", "High", "Very High")
+    )
+  ) %>%
+  group_by(environment) %>%
+  mutate(
+    colour_rank = factor(dense_rank(mean), levels = 1:4),
+    label = if_else(
+      environment == "Water Turbidity",
+      sprintf("%.4f", mean),
+      sprintf("%.2f", mean)
+    )
+  ) %>%
+  ungroup()
+
+mango_profile
+```
+
+```{r mango-environmental-profile-heatmap, fig.width=8, fig.height=4}
+library(ggnewscale)
+
+mango_profile_plot <- ggplot(
+  mango_profile,
+  aes(x = habitat_use, y = environment)
+) +
+
+  ## Water depth - ocean blue
+  geom_tile(
+    data = filter(mango_profile, environment == "Water Depth (m)"),
+    aes(fill = colour_rank),
+    colour = "white", linewidth = 2
+  ) +
+  scale_fill_manual(
+    values = c("#E0F3FC", "#BCE1F3", "#91CDE8", "#5BAFD5"),
+    guide = "none"
+  ) +
+
+  new_scale_fill() +
+
+  ## Water turbidity - golden brown
+  geom_tile(
+    data = filter(mango_profile, environment == "Water Turbidity"),
+    aes(fill = colour_rank),
+    colour = "white", linewidth = 2
+  ) +
+  scale_fill_manual(
+    values = c("#FFE8A3", "#D7B676", "#B28A50", "#75451F"),
+    guide = "none"
+  ) +
+
+  new_scale_fill() +
+
+  ## Mangrove distance - tropical leaf green
+  geom_tile(
+    data = filter(mango_profile, environment == "Mangrove Distance (km)"),
+    aes(fill = colour_rank),
+    colour = "white", linewidth = 2
+  ) +
+  scale_fill_manual(
+    values = c("#EDF3DB", "#D5E5B5", "#A9C78A", "#85AC65"),
+    guide = "none"
+  ) +
+
+  ## Mean value labels
+  geom_text(
+    aes(
+      label = label,
+      colour = environment == "Water Turbidity" & colour_rank == "4"
+    ),
+    size = 4.5,
+    fontface = "bold"
+  ) +
+  scale_colour_manual(
+    values = c("TRUE" = "white", "FALSE" = "#34434A"),
+    guide = "none"
+  ) +
+
+  ## Axis arrangement
+  scale_y_discrete(
+    limits = c(
+      "Mangrove Distance (km)",
+      "Water Turbidity",
+      "Water Depth (m)"
+    )
+  ) +
+  scale_x_discrete(position = "top") +
+
+  labs(
+    title = "Mango — Environmental Profile",
+    subtitle = "Mean environmental conditions by relative habitat use",
+    caption = "Colour intensity represents the rank of mean values within each variable.",
+    x = NULL,
+    y = NULL
+  ) +
+
+  theme_minimal(base_size = 12) +
+  theme(
+    panel.grid = element_blank(),
+    axis.text.x = element_text(face = "bold"),
+    axis.text.y = element_text(face = "bold"),
+    plot.title = element_text(face = "bold"),
+    plot.subtitle = element_text(colour = "grey40"),
+    plot.caption = element_text(
+      colour = "grey50",
+      size = 9,
+      hjust = 0
+    )
+  )
+
+mango_profile_plot
+```
+```{r mango-environmental-profile-heatmap}
+
+ggsave(
+  here("figures", "envir_profiles", "Mango_Environmental_Profile.png"),
+  plot = mango_profile_plot+
+   theme(
+      plot.background = element_rect(fill = "transparent", colour = NA),
+      panel.background = element_rect(fill = "transparent", colour = NA)
+    ),
+  width = 8,
+  height = 4,
+  dpi = 300,
+  bg = "transparent"
+)
+```
+
+
+<!--
+CHECKPOINT: 25 November 2026, 5:50 pm
+
+Mango (267837) zonal depth statistics need correcting.
+Accidentally corrected Joskeleigh (267829) instead.
+
+NEXT STEPS:
+1. Open ArcGIS Pro.
+2. Run Zonal Statistics as Table.
+3. Input zone raster: Mango's habitat-use zones (267837).
+4. Zone field: Value.
+5. Input value raster: corrected positive water-only depth raster.
+6. Ignore NoData: Yes.
+7. Statistics type: All.
+8. Output: ZonalStats_Depth267837.
+9. Export CSV into RStudio data folder.
+10. Update mango_depth import in 01_Data_Import_and_Inspection.Rmd.
+11. Verify corrected depth values.
+12. Rerun Mango's profile data and heatmap chunks.
+13. Export Mango's environmental profile.
+14. Begin marine park zoning analysis.
+
+All other environmental figures are complete.
+Do not delete existing heatmap code.
+-->

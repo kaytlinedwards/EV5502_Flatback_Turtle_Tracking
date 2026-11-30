@@ -1,0 +1,406 @@
+---
+title: "final movement summary charts"
+author: "Kaytlin Edwards"
+date: "2026-11-28"
+output: html_document
+---
+
+```{r interactive-movement-packages}
+library(plotly)
+library(dplyr)
+library(tidyr)
+library(htmlwidgets)
+library(here)
+```
+
+## 5.1 Import Movement Data
+
+The inter-nesting tracking datasets for Joskeleigh and Mango were imported to compare movement characteristics across successive clutch intervals.
+
+```{r import-movement-data}
+library(readr)
+
+joskeleigh_movement <- read_csv(
+  here("data", "Turtle_267829_Internesting_ExportTable.csv")
+)
+
+mango_movement <- read_csv(
+  here("data", "Turtle_267837_Internesting_ExportTable.csv")
+)
+
+glimpse(joskeleigh_movement)
+glimpse(mango_movement)
+```
+## 5.2 Compile Movement Summary Statistics
+
+Median estimated movement speed, distance between successive tracking observations and time between observations were compared across clutch intervals 2 and 3 for both individuals.
+
+```{r compile-movement-summary}
+movement_combined <- bind_rows(
+  joskeleigh_movement %>% mutate(Turtle = "Joskeleigh"),
+  mango_movement %>% mutate(Turtle = "Mango")
+)
+
+movement_summary <- movement_combined %>%
+  filter(ClutchInterval %in% c(2, 3)) %>%
+  group_by(Turtle, ClutchInterval) %>%
+  summarise(
+    median_speed = median(
+      speed_kmh[is.finite(speed_kmh)],
+      na.rm = TRUE
+    ),
+    median_distance = median(
+      distance_since_previous_km,
+      na.rm = TRUE
+    ),
+    median_observation_interval = median(
+      time_since_previous_min,
+      na.rm = TRUE
+    ),
+    .groups = "drop"
+  )
+
+movement_summary
+```
+### 5.2.1 Percentage Change Across Clutch Intervals
+
+Percentage changes in each movement metric were calculated relative to clutch interval 2.
+
+```{r movement-percentage-change}
+movement_changes <- movement_summary %>%
+  pivot_longer(
+    cols = c(
+      median_speed,
+      median_distance,
+      median_observation_interval
+    ),
+    names_to = "Metric",
+    values_to = "Value"
+  ) %>%
+  pivot_wider(
+    names_from = ClutchInterval,
+    values_from = Value,
+    names_prefix = "Interval_"
+  ) %>%
+  mutate(
+    percentage_change = if_else(
+      Interval_2 != 0,
+      ((Interval_3 - Interval_2) / Interval_2) * 100,
+      NA_real_
+    ),
+    change_label = case_when(
+      is.na(percentage_change) ~ "N/A",
+      percentage_change > 0 ~ paste0(
+        "↑ ", round(percentage_change), "%"
+      ),
+      percentage_change < 0 ~ paste0(
+        "↓ ", round(abs(percentage_change)), "%"
+      ),
+      TRUE ~ "0%"
+    )
+  )
+
+movement_changes
+```
+
+## 5.3 Interactive Movement Comparison
+
+An interactive comparison was developed to visualise changes in median movement speed, distance between successive observations and observation intervals for both individuals.
+
+```{r interactive-movement-comparison}
+movement_plot <- plot_ly(height=600)
+
+metrics <- c(
+  "median_speed",
+  "median_distance",
+  "median_observation_interval"
+)
+
+metric_titles <- c(
+  "Inter-nesting Movement Speed",
+  "Distance Between Observations",
+  "Time Between Observations"
+)
+
+metric_units <- c(
+  "Speed (km/h)",
+  "Distance (km)",
+  "Time (minutes)"
+)
+
+units <- c("km/h", "km", "min")
+
+# Create labels beneath each turtle
+make_labels <- function(i) {
+
+  plot_data <- movement_changes %>%
+    filter(Metric == metrics[i]) %>%
+    arrange(match(Turtle, c("Joskeleigh", "Mango")))
+
+  c(
+    paste0(
+"<b>Joskeleigh</b><br><br>",
+      "<span style='color:#4B83A6;font-size:20px'>",
+      "<b>", plot_data$change_label[1], "</b></span>"
+    ),
+    paste0(
+"<b>Mango</b><br><br>",
+      "<span style='color:#87963D;font-size:20px'>",
+      "<b>", plot_data$change_label[2], "</b></span>"
+    )
+  )
+}
+
+# Set axis ranges with additional space above bars
+make_range <- function(i) {
+
+  plot_data <- movement_changes %>%
+    filter(Metric == metrics[i])
+
+  c(
+    0,
+    max(
+      c(plot_data$Interval_2, plot_data$Interval_3),
+      na.rm = TRUE
+    ) * 1.25
+  )
+}
+
+# Create graph titles
+make_title <- function(i) {
+  paste0(
+    "<b>", metric_titles[i], "</b>",
+    "<br><sup>Comparison of median values across successive clutch intervals</sup>"
+  )
+}
+
+# Create bars for each movement metric
+for (i in seq_along(metrics)) {
+
+  plot_data <- movement_changes %>%
+    filter(Metric == metrics[i]) %>%
+    arrange(match(Turtle, c("Joskeleigh", "Mango")))
+
+  movement_plot <- movement_plot %>%
+    add_bars(
+      x = plot_data$Turtle,
+      y = plot_data$Interval_2,
+      name = "Clutch Interval 2",
+      marker = list(
+        color = c("#A6C8DE", "#CCD6A0")
+      ),
+      text = round(plot_data$Interval_2, 2),
+      textposition = "outside",
+      cliponaxis = FALSE,
+      hovertemplate = paste0(
+        "<b>%{x}</b><br>",
+        "Clutch Interval 2<br>",
+        "Median: %{y:.2f} ", units[i],
+        "<extra></extra>"
+      ),
+      visible = i == 1,
+      showlegend = FALSE
+    ) %>%
+    add_bars(
+      x = plot_data$Turtle,
+      y = plot_data$Interval_3,
+      name = "Clutch Interval 3",
+      marker = list(
+        color = c("#4B83A6", "#87963D")
+      ),
+      text = round(plot_data$Interval_3, 2),
+      textposition = "outside",
+      cliponaxis = FALSE,
+      hovertemplate = paste0(
+        "<b>%{x}</b><br>",
+        "Clutch Interval 3<br>",
+        "Median: %{y:.2f} ", units[i],
+        "<extra></extra>"
+      ),
+      visible = i == 1,
+      showlegend = FALSE
+    )
+}
+
+# Create interactive toggle buttons
+metric_buttons <- lapply(seq_along(metrics), function(i) {
+
+  visibility <- rep(FALSE, 6)
+  visibility[c(2 * i - 1, 2 * i)] <- TRUE
+
+  list(
+    label = c(
+      "Speed",
+      "Distance",
+      "Observation Interval"
+    )[i],
+    method = "update",
+    args = list(
+      list(visible = visibility),
+      list(
+        "title.text" = make_title(i),
+        "yaxis.title.text" = metric_units[i],
+        "yaxis.range" = make_range(i),
+        "yaxis.autorange" = FALSE,
+        "xaxis.ticktext" = make_labels(i)
+      )
+    )
+  )
+})
+
+# Format interactive graph
+movement_plot <- movement_plot %>%
+  layout(
+    title = list(
+      text = make_title(1),
+      x = 0.5,
+      font = list(size = 21)
+    ),
+
+    barmode = "group",
+    bargap = 0.45,
+    bargroupgap = 0.08,
+    paper_bgcolor = "rgba(0,0,0,0)",
+plot_bgcolor = "rgba(0,0,0,0)",
+    hoverlabel = list(
+  bgcolor = "#FFFFFF",
+  bordercolor = "#D5D5D5",
+  font = list(
+    family = "Arial",
+    size = 13,
+    color = "#333333"
+  ),
+  align = "left"
+),
+
+    xaxis = list(
+      title = "",
+      categoryorder = "array",
+      categoryarray = c("Joskeleigh", "Mango"),
+      tickmode = "array",
+      tickvals = c("Joskeleigh", "Mango"),
+      ticktext = make_labels(1),
+      tickfont = list(size = 14),
+      fixedrange = TRUE
+    ),
+
+    yaxis = list(
+      title = metric_units[1],
+      range = make_range(1),
+      autorange = FALSE,
+      gridcolor = "#E5E5E5",
+      zerolinecolor = "#B5B5B5",
+      fixedrange = TRUE
+    ),
+
+    paper_bgcolor = "rgba(0,0,0,0)",
+    plot_bgcolor = "rgba(0,0,0,0)",
+
+    font = list(
+      family = "Arial",
+      color = "#263238"
+    ),
+
+    margin = list(
+      t = 100,
+      b = 180,
+      l = 75,
+      r = 30
+    ),
+
+    # Clutch interval legend and explanatory note
+    annotations = list(
+      list(
+        x = 0.5,
+        y = -0.30,
+        xref = "paper",
+        yref = "paper",
+        text = paste0(
+          "<span style='color:#A6C8DE'>■</span> ",
+          "<span style='color:#CCD6A0'>■</span> ",
+          "Clutch Interval 2",
+          " &nbsp;&nbsp;&nbsp; ",
+          "<span style='color:#4B83A6'>■</span> ",
+          "<span style='color:#87963D'>■</span> ",
+          "Clutch Interval 3"
+        ),
+        showarrow = FALSE,
+        font = list(size = 12)
+      ),
+      list(
+        x = 0.5,
+        y = -0.62,
+        xref = "paper",
+        yref = "paper",
+        text = "Percentage change relative to clutch interval 2.",
+        showarrow = FALSE,
+        font = list(
+          size = 11,
+          color = "#777777"
+        )
+      )
+    ),
+
+    updatemenus = list(
+      list(
+        type = "buttons",
+        direction = "right",
+        x = 0.5,
+        xanchor = "center",
+        y = -0.42,
+        yanchor = "top",
+        bgcolor = "#FFFFFF",
+        bordercolor = "#D5D5D5",
+        borderwidth = 1,
+        active = 0,
+        showactive = TRUE,
+        buttons = metric_buttons
+      )
+    )
+  ) %>%
+  config(
+    displayModeBar = FALSE,
+    responsive = TRUE
+  )
+
+movement_plot$width <- NULL
+movement_plot$height <- 370
+
+movement_plot <- movement_plot %>%
+  layout(
+    autosize = TRUE,
+    height = 370,
+    margin = list(
+      l = 65,
+      r = 20,
+      t = 65,
+      b = 110
+    )
+  ) %>%
+  config(responsive = TRUE)
+
+movement_plot
+
+movement_plot
+```
+
+## 5.4 Export Interactive Movement Summary
+
+```{r export-interactive-movement-summary}
+dir.create(
+  here("docs", "movement"),
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+htmlwidgets::saveWidget(
+  movement_plot,
+  file = here(
+    "docs",
+    "movement",
+    "Interactive_Movement_Summary.html"
+  ),
+  selfcontained = TRUE,
+  background = "transparent"
+)
+```

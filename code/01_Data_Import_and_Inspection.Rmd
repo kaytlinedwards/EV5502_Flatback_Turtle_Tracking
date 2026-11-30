@@ -1,0 +1,148 @@
+---
+title: "01_Data_Import_and_Inspection"
+author: "Kaytlin Edwards"
+date: "2026-11-25"
+output: pdf_document
+---
+
+- **Josekeligh (267829):** Repeated visits to a beach near 
+  West Josekeleigh.
+- **Mango (267837):** Repeated use of areas associated with 
+  mangrove habitats.
+
+```{r setup, include=FALSE}
+## Load Packages
+library(tidyverse)  ## Data manipulation and graphs
+library(here)       ## File paths
+library(janitor)    ## Clean column names
+```
+
+## Locate Data Files
+```{r locate-data}
+here()                   ## Check project directory
+list.files(here("data")) ## List available datasets
+```
+## Import Tracking Data
+```{r}
+josekeligh <- read_csv(here("data", "Turtle_267829_Internesting_ExportTable.csv")) %>%
+  clean_names() %>%
+  mutate(turtle_name = "Josekeligh")
+
+mango <- read_csv(here("data", "Turtle_267837_Internesting_ExportTable.csv")) %>%
+  clean_names() %>%
+  mutate(turtle_name = "Mango")
+
+turtles <- bind_rows(josekeligh, mango)  ## Combine both turtles
+```
+
+## Import Zonal Statistics
+```{r import-zonal-stats}
+## Josekeligh
+josekeligh_depth <- read_csv(here("data", "ZonalStats_Depth267829.csv")) %>%
+  clean_names()
+
+josekeligh_turbidity <- read_csv(here("data", "Turtle_267829_ZTurbidity_ExportTable.csv")) %>%
+  clean_names()
+
+josekeligh_mangrove <- read_csv(here("data", "Turtle_267829_ZMangroveProimity_ExportTable.csv")) %>%
+  clean_names()
+
+## Mango
+mango_depth <- read_csv(here("data", "ZonalSt_Depth_Mango_Export.csv")) %>%
+  clean_names()
+
+mango_turbidity <- read_csv(here("data", "Turtle_267837_ZTurbidity_ExportTable.csv")) %>%
+  clean_names()
+
+mango_mangrove <- read_csv(here("data", "Turtle_267837_ZMangroveProximity_ExportTable.csv")) %>%
+  clean_names()
+```
+
+## Inspect Data
+```{r inspect-data}
+glimpse(turtles)          ## Inspect tracking attributes
+glimpse(josekeligh_depth) ## Inspect zonal statistics
+glimpse(mango_depth)
+
+table(turtles$turtle_name) ## Observations per turtle
+```
+
+## Check Habitat-Use Values
+
+```{r check-habitat-zones}
+turtles %>%
+  count(turtle_name, habitat_zone)  ## Check original zone values
+
+turtles %>%
+  count(turtle_name, habitat_zone_1)  ## Check additional zone field
+```
+
+## Check Environmental Values
+
+```{r check-environmental-values}
+turtles %>%
+  group_by(turtle_name) %>%
+  summarise(
+    min_depth = min(rastervalu, na.rm = TRUE),
+    max_depth = max(rastervalu, na.rm = TRUE),
+    min_turbidity = min(water_turbid_band_1, na.rm = TRUE),
+    max_turbidity = max(water_turbid_band_1, na.rm = TRUE),
+    min_mangrove = min(mangrove_prox, na.rm = TRUE),
+    max_mangrove = max(mangrove_prox, na.rm = TRUE)
+  )
+
+bind_rows(
+  Josekeligh = josekeligh_depth,   ## Check Zonal Depth stats
+  Mango = mango_depth,
+  .id = "turtle_name"
+)  ## Combine and label depth statistics
+```
+**Initial Observations:**
+-Mango was recorded much closer to mangroves.
+-Mango was recorded in shallower water overall in terms of maximum depth.
+-Mango encountered higher maximum turbidity values.
+
+
+
+## Verify Habitat-Use Categories
+
+```{r verify-habitat-zones}
+turtles %>%
+  count(turtle_name, habitat_zone, habitat_zone_1) %>%
+  print(n = Inf)  ## Identify correct habitat-use fields
+```
+
+## Combine Habitat-Use Columns
+
+```{r combine-habitat-zones}
+turtles_clean <- turtles %>%
+  mutate(habitat_zone = coalesce(habitat_zone, habitat_zone_1)) %>%  ## Combine columns
+  select(-habitat_zone_1) %>%  ## Remove redundant column
+  mutate(habitat_use = factor(
+    habitat_zone,
+    levels = 1:4,
+    labels = c("Low", "Moderate", "High", "Very High")
+  ))  ## Assign category names
+```
+
+## Summarise Habitat Use
+
+```{r summarise-habitat-use}
+habitat_summary <- turtles_clean %>%
+  count(turtle_name, habitat_use, name = "observations") %>%
+  group_by(turtle_name) %>%
+  mutate(percentage = round(observations / sum(observations) * 100, 2)) %>%
+  ungroup()
+
+habitat_summary
+```
+
+## Save Cleaned Data
+
+```{r save-clean-data}
+write_csv(turtles_clean, here("outputs", "Turtles_Cleaned.csv"))  ## Clean tracking data
+write_csv(habitat_summary, here("outputs", "Habitat_Use_Summary.csv"))  ## Habitat-use summary
+```
+
+
+

@@ -1,0 +1,472 @@
+---
+title: "GBR Marine Zoning Overlay"
+author: "Kaytlin Edwards"
+date: "2026-11-28"
+output: html_document
+---
+
+## 6.1 Load Required Packages
+
+```{r zoning-packages}
+library(tidyverse)
+library(plotly)
+library(htmlwidgets)
+library(here)
+```
+
+## 6.2 Import and Inspect GBR Zoning Data
+```{r import gbr tracking dataset}
+glimpse(Turtle_GBR_CorrespondingZone)
+unique(Turtle_GBR_CorrespondingZone$Turtleid)
+```
+
+## 6.3 Explore Marine Park Zoning Categories
+
+```{r explore-gbr-zones}
+Turtle_GBR_CorrespondingZone %>%
+  count(ALT_ZONE, TYPE, sort = TRUE)
+
+Turtle_GBR_CorrespondingZone %>%
+  count(PERMIT_DES, sort = TRUE)
+```
+
+### 6.3.1 Inspect Missing Values and Duplicate Records
+
+```{r inspect-zoning-records}
+Turtle_GBR_CorrespondingZone %>%
+  summarise(
+    total_records = n(),
+    missing_zone = sum(is.na(TYPE)),
+    unique_observations = n_distinct(
+      Turtleid, datetime, lat, lon
+    )
+  )
+```
+
+### 6.3.2 Explore Named Management Areas
+
+```{r named-management-areas}
+Turtle_GBR_CorrespondingZone %>%
+  count(TYPE, ALT_ZONE, PERMIT_DES, sort = TRUE) %>%
+  print(n = Inf, width = Inf)
+```
+
+## 6.4 Summarise Marine Park Zoning Overlap
+
+```{r summarise-zoning-overlap}
+zoning_clean <- Turtle_GBR_CorrespondingZone %>%
+  mutate(
+    TYPE = replace_na(TYPE, "Unassigned Zone"),
+    ALT_ZONE = replace_na(ALT_ZONE, "Unassigned")
+  )
+
+zoning_summary <- bind_rows(
+
+  zoning_clean %>%
+    mutate(Individual = "All Seven Turtles"),
+
+  zoning_clean %>%
+    filter(Turtleid == 267829) %>%
+    mutate(Individual = "Joskeleigh"),
+
+  zoning_clean %>%
+    filter(Turtleid == 267837) %>%
+    mutate(Individual = "Mango")
+
+) %>%
+  count(Individual, TYPE, ALT_ZONE, name = "Observations") %>%
+  group_by(Individual) %>%
+  mutate(
+    Percentage = round(
+      Observations / sum(Observations) * 100, 2
+    )
+  ) %>%
+  ungroup()
+
+print(zoning_summary, n = Inf)
+```
+
+
+## 6.5 Create Interactive Marine Park Zoning Chart
+
+```{r interactive-zoning-chart}
+individuals <- c(
+  "Joskeleigh",
+  "Mango",
+  "All Seven Turtles"
+)
+
+# Create central observation count
+make_centre <- function(individual) {
+
+  total <- zoning_summary %>%
+    filter(Individual == individual) %>%
+    summarise(total = sum(Observations)) %>%
+    pull(total)
+
+  list(
+    x = 0.5,
+    y = 0.5,
+    xref = "paper",
+    yref = "paper",
+text = paste0(
+  "<b>", individual, "</b>",
+  "<br><br>",
+  "<b>", format(total, big.mark = ","), "</b>",
+  "<br>Observations"
+),
+    showarrow = FALSE,
+    font = list(size = 19)
+  )
+}
+zone_colours <- c(
+  "General Use" = "#BFEFFF",
+  "Habitat Protection" = "#0099E5",
+  "Marine National Park" = "#66CC33",
+  "Preservation" = "#FF99CC",
+  "Unassigned Zone" = "#D3D3D3"
+)
+# Create doughnut chart
+zoning_plot <- plot_ly()
+
+for (i in seq_along(individuals)) {
+
+  plot_data <- zoning_summary %>%
+    filter(Individual == individuals[i])
+
+  zoning_plot <- zoning_plot %>%
+    add_pie(
+      labels = plot_data$TYPE,
+      values = plot_data$Observations,
+      hole = 0.55,
+      sort = FALSE,
+      visible = i == 1,
+     text = ifelse(
+  plot_data$Percentage >= 2,
+  paste0(round(plot_data$Percentage, 1), "%"),
+  ""
+),
+textinfo = "text",
+textposition = "inside",
+insidetextfont = list(size = 15),
+marker = list(
+  colors = unname(zone_colours[plot_data$TYPE]),
+  line = list(color = "#FFFFFF", width = 2)
+),
+      customdata = plot_data$ALT_ZONE,
+hoverlabel = list(
+  bgcolor = "white",
+  bordercolor = "#CCCCCC",
+  font = list(
+    color = "#222222",
+    size = 13
+),
+  align = "left"
+),
+     hovertemplate = paste0(
+  "<span style='color:",
+  unname(zone_colours[plot_data$TYPE]),
+  ";font-size:18px;'>●</span> ",
+  "<b>%{label}</b><br>",
+  "%{customdata}<br><br>",
+  "Observations: %{value}<br>",
+  "Percentage: %{percent:.1%}",
+  "<extra></extra>"
+    )
+  )
+}
+
+
+# Create interactive buttons
+zoning_buttons <- lapply(
+  seq_along(individuals),
+  function(i) {
+    list(
+      method = "update",
+      label = individuals[i],
+      args = list(
+        list(visible = seq_along(individuals) == i),
+        list(
+          annotations = list(
+            make_centre(individuals[i])
+          )
+        )
+      )
+    )
+  }
+)
+
+# Format final chart
+zoning_plot <- zoning_plot %>%
+  layout(
+    title = list(
+      text = paste0(
+        "<b>GBR Marine Park Zoning Overlap</b>",
+        "<br><sup>Distribution of tracking observations across management zones</sup>"
+      ),
+      x = 0.5,
+      font = list(size = 21)
+    ),
+
+    annotations = list(
+      make_centre(individuals[1])
+    ),
+
+    showlegend = TRUE,
+
+   legend = list(
+  orientation = "h",
+  x = 0.5,
+  xanchor = "center",
+  y = -0.05,
+  yanchor = "top",
+  font = list(size = 12)
+),
+
+    updatemenus = list(
+  list(
+    type = "buttons",
+    direction = "right",
+    x = 0.5,
+    xanchor = "center",
+    y = -0.25,
+    yanchor = "top",
+    buttons = zoning_buttons,
+    bgcolor = "#F4F4F4",
+    bordercolor = "#CCCCCC",
+    showactive = TRUE
+  )
+),
+
+    paper_bgcolor = "rgba(0,0,0,0)",
+plot_bgcolor = "rgba(0,0,0,0)",
+
+    margin = list(
+  l = 30,
+  r = 30,
+  t = 100,
+  b = 180
+),
+height = 700,
+
+    height = 650
+  ) %>%
+  config(
+    displayModeBar = FALSE,
+    responsive = TRUE
+  )
+
+zoning_plot
+```
+
+## 6.6 Export Interactive GBR Zoning Chart
+
+```{r export-interactive-zoning}
+
+dir.create(
+  here("docs", "zoning"),
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+saveWidget(
+  zoning_plot,
+  file = here(
+    "docs",
+    "zoning",
+    "Interactive_GBR_Zoning.html"
+  ),
+  selfcontained = FALSE
+)
+
+```
+
+
+## 6.7 Interactive Marine Park Zoning Comparison
+```{r final map}
+# Set individual order
+individuals <- c(
+  "Joskeleigh",
+  "Mango",
+  "All Seven Turtles"
+)
+
+# Create combined interactive figure
+zoning_comparison <- plot_ly(height = 400)
+
+# Set horizontal positions
+positions <- list(
+  c(0.00, 0.30),
+  c(0.35, 0.65),
+  c(0.70, 1.00)
+)
+
+# Create centre labels
+centre_labels <- list()
+
+# Create three doughnut charts
+for (i in seq_along(individuals)) {
+
+  plot_data <- zoning_summary %>%
+    filter(Individual == individuals[i])
+
+  total <- sum(plot_data$Observations)
+
+  zoning_comparison <- zoning_comparison %>%
+    add_pie(
+      labels = plot_data$TYPE,
+      values = plot_data$Observations,
+      hole = 0.58,
+      sort = FALSE,
+      direction = "clockwise",
+
+      domain = list(
+        x = positions[[i]],
+        y = c(0, 1)
+      ),
+
+      text = ifelse(
+        plot_data$Percentage >= 3,
+        paste0(round(plot_data$Percentage, 1), "%"),
+        ""
+      ),
+
+      textinfo = "text",
+      textposition = "inside",
+      insidetextfont = list(
+        size = 10,
+        color = "#333333"
+      ),
+
+      marker = list(
+        colors = unname(zone_colours[plot_data$TYPE]),
+        line = list(color = "#FFFFFF", width = 2)
+      ),
+
+      customdata = plot_data$ALT_ZONE,
+
+      hoverlabel = list(
+        bgcolor = "white",
+        bordercolor = "#CCCCCC",
+        font = list(
+          color = "#222222",
+          size = 13
+        ),
+        align = "left"
+      ),
+
+      hovertemplate = paste0(
+        "<span style='color:",
+        unname(zone_colours[plot_data$TYPE]),
+        ";font-size:18px'>●</span> ",
+        "<b>%{label}</b><br>",
+        "%{customdata}<br><br>",
+        "Observations: %{value}<br>",
+        "Percentage: %{percent:.1%}",
+        "<extra></extra>"
+      ),
+
+      showlegend = TRUE
+    )
+
+  centre_labels[[i]] <- list(
+    x = mean(positions[[i]]),
+    xanchor = "center",
+yanchor = "middle",
+    y = 0.5,
+    xref = "paper",
+    yref = "paper",
+    text = paste0(
+      "<b>", individuals[i], "</b>",
+      "<br><br><b>",
+      format(total, big.mark = ","),
+      "</b><br>Observations"
+    ),
+    showarrow = FALSE,
+    font = list(
+      size = 12,
+      color = "#333333"
+    )
+  )
+}
+
+# Format final comparison
+zoning_comparison <- zoning_comparison %>%
+  layout(
+    title = list(
+      text = paste0(
+        "<b>GBR Marine Park Zoning Overlap</b>",
+        "<br><sup>Distribution of tracking observations across management zones</sup>"
+      ),
+      x = 0.5,
+      font = list(size = 20)
+    ),
+
+    annotations = centre_labels,
+
+    legend = list(
+      orientation = "h",
+      x = 0.5,
+      xanchor = "center",
+      y = -0.08,
+      yanchor = "top",
+      font = list(size = 11)
+    ),
+
+   paper_bgcolor = "transparent",
+plot_bgcolor = "transparent",
+
+   margin = list(
+  l = 15,
+  r = 15,
+  t = 65,
+  b = 40
+),
+
+    height = 400,
+    autosize = TRUE
+  ) %>%
+  config(
+    displayModeBar = FALSE,
+    responsive = TRUE
+  )
+
+zoning_comparison
+```
+
+## 6.8 Export Interactive Zoning Comparison
+
+```{r export-zoning-comparison}
+## 6.8 Export Interactive Zoning Comparison
+
+zoning_comparison <- htmlwidgets::prependContent(
+  zoning_comparison,
+  htmltools::tags$style(
+    htmltools::HTML("
+      html, body {
+        background: transparent !important;
+        margin: 0 !important;
+        padding: 0 !important;
+      }
+    ")
+  )
+)
+
+# Create export folder
+dir.create(
+  here::here("docs", "zoning"),
+  recursive = TRUE,
+  showWarnings = FALSE
+)
+
+# Export interactive HTML
+htmlwidgets::saveWidget(
+  zoning_comparison,
+  file = here::here(
+    "docs",
+    "zoning",
+    "Interactive_Zoning_Comparison.html"
+  ),
+  selfcontained = FALSE
+)
+```

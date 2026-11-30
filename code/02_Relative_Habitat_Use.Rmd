@@ -1,0 +1,111 @@
+---
+title: "Inter-nesting Flatback Turtles: Relative Habitat Use"
+author: "Kaytlin Edwards"
+date: "2026-11-25"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+
+library(tidyverse)
+library(here)
+```
+
+## Import Cleaned Data
+
+```{r import-cleaned-data}
+turtles_clean <- read_csv(here("outputs", "Turtles_Cleaned.csv"))
+habitat_summary <- read_csv(here("outputs", "Habitat_Use_Summary.csv"))
+
+zone_order <- c("Low", "Moderate", "High", "Very High")  ## Category order
+
+turtles_clean$habitat_use <- factor(turtles_clean$habitat_use, levels = zone_order)
+habitat_summary$habitat_use <- factor(habitat_summary$habitat_use, levels = zone_order)
+```
+
+## Habitat-Use Colour Palette
+
+```{r habitat-colours}
+habitat_colours <- c(
+  "Low" = "#F5E77D",       ## Soft yellow
+  "Moderate" = "#FFAA01",  ## Orange
+  "High" = "#FF5502",      ## Red-orange
+  "Very High" = "#04C5FE"  ## Bright blue
+)
+```
+
+## Distribution of Tracking Observations
+
+```{r habitat-use-graph, fig.width=7, fig.height=4}
+habitat_plot <- ggplot(habitat_summary,
+       aes(x = turtle_name, y = observations, fill = habitat_use)) +
+  geom_col(position = "fill", width = 0.6) +
+  scale_fill_manual(values = habitat_colours) +
+  scale_y_continuous(labels = scales::label_percent()) +
+  labs(
+    title = "Distribution of Tracking Observations",
+    x = NULL,
+    y = "Percentage of observations",
+    fill = "Relative habitat use"
+  ) +
+  theme_classic(base_size = 12)
+
+habitat_plot
+```
+
+## Compare Habitat-Use Categories
+
+```{r habitat-use-comparison, fig.width=7, fig.height=4}
+habitat_comparison <- ggplot(habitat_summary,
+  aes(x = habitat_use, y = percentage,
+      fill = habitat_use, alpha = turtle_name,
+      group = turtle_name)) +
+  geom_col(
+    position = position_dodge(width = 0.8),
+    width = 0.7
+  ) +
+  geom_text(
+    aes(label = paste0(round(percentage, 1), "%")),
+    position = position_dodge(width = 0.8),
+    vjust = -0.6,
+    size = 3.5,
+    alpha = 1
+  ) +
+  scale_fill_manual(values = habitat_colours, guide = "none") +
+  scale_alpha_manual(values = c("Josekeligh" = 1, "Mango" = 0.48)) +
+  scale_y_continuous(
+    labels = scales::label_percent(scale = 1),
+    expand = expansion(mult = c(0, 0.15))
+  ) +
+  labs(
+    title = "Tracking Observations by Relative Habitat Use",
+    x = "Relative habitat use",
+    y = "Percentage of observations",
+    alpha = "Turtle"
+  ) +
+  theme_classic(base_size = 12)
+
+habitat_comparison
+```
+
+## Export Habitat-Use Graphs
+
+```{r export-habitat-graphs}
+ggsave(
+  here("figures", "Habitat_Use_Stacked.png"),
+  plot = habitat_plot,  ## Stacked bar graph
+  width = 7,
+  height = 4,
+  dpi = 300,
+  bg = "white"
+)
+
+ggsave(
+  here("figures", "Habitat_Use_Comparison.png"),
+  plot = habitat_comparison,  ## Side-by-side bar graph
+  width = 7,
+  height = 4,
+  dpi = 300,
+  bg = "white"
+)
+```

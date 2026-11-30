@@ -1,0 +1,564 @@
+---
+title: "04_Movement_Analysis.Rmd"
+author: "Kaytlin Edwards"
+date: "2026-11-25"
+output: html_document
+---
+
+---
+title: "Inter-nesting Movement Analysis"
+author: "Kaytlin Edwards"
+date: "2026-11-25"
+output: html_document
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+# 1. Data Import and Preparation
+
+This analysis examines the spatial and temporal movement patterns of two female flatback turtles, Joskeleigh (267829) and Mango (267837), during their inter-nesting periods at Peak Island.
+
+## 1.1 Load Packages
+
+```{r load-packages}
+library(tidyverse)
+library(lubridate)
+library(here)
+library(sf)
+library(geosphere)
+```
+
+## 1.2 Import Tracking Data
+
+```{r import-tracking-data}
+turtle_tracking <- read_csv(
+  here("Turtle_Internesting_Cleaned copy.csv")
+)
+
+glimpse(turtle_tracking)
+```
+
+
+
+
+## 1.3 Filter Focal Individuals
+
+```{r filter-focal-turtles}
+movement_data <- turtle_tracking %>%
+  filter(Turtleid %in% c(267829, 267837)) %>%
+  mutate(
+    Turtle = case_when(
+      Turtleid == 267829 ~ "Joskeleigh",
+      Turtleid == 267837 ~ "Mango"
+    ),
+    datetime = as_datetime(datetime)
+  ) %>%
+  arrange(Turtleid, datetime)
+
+glimpse(movement_data)
+
+movement_data %>%
+  count(Turtle, ClutchInterval)
+```
+# 2. Movement Data Quality Assessment
+
+Satellite tracking observations are recorded at irregular temporal intervals. Existing movement calculations were inspected for missing values, unusually high movement speeds and variation in observation frequency prior to comparative analysis.
+
+## 2.1 Missing Values
+
+```{r movement-missing-values}
+movement_data %>%
+  group_by(Turtle) %>%
+  summarise(
+    Observations = n(),
+    Missing_Time = sum(is.na(time_since_previous_min)),
+    Missing_Distance = sum(is.na(distance_since_previous_km)),
+    Missing_Speed = sum(is.na(speed_kmh)),
+    Missing_Latitude = sum(is.na(lat)),
+    Missing_Longitude = sum(is.na(lon))
+  )
+```
+
+## 2.2 Observation Intervals
+
+```{r observation-interval-summary}
+movement_data %>%
+  group_by(Turtle) %>%
+  summarise(
+    Min_Minutes = min(time_since_previous_min, na.rm = TRUE),
+    Median_Minutes = median(time_since_previous_min, na.rm = TRUE),
+    Mean_Minutes = mean(time_since_previous_min, na.rm = TRUE),
+    Max_Minutes = max(time_since_previous_min, na.rm = TRUE)
+  )
+```
+
+## 2.3 Movement Speed Inspection
+
+```{r movement-speed-inspection}
+movement_data %>%
+  group_by(Turtle) %>%
+  summarise(
+    Min_Speed = min(speed_kmh, na.rm = TRUE),
+    Median_Speed = median(speed_kmh, na.rm = TRUE),
+    Mean_Speed = mean(speed_kmh, na.rm = TRUE),
+    Max_Speed = max(speed_kmh, na.rm = TRUE)
+  )
+```
+
+## 2.4 Highest Recorded Movement Speeds
+
+```{r highest-movement-speeds}
+movement_data %>%
+  group_by(Turtle) %>%
+  slice_max(speed_kmh, n = 5, with_ties = FALSE) %>%
+  select(
+    Turtle,
+    datetime,
+    ClutchInterval,
+    time_since_previous_min,
+    distance_since_previous_km,
+    speed_kmh
+  )
+```
+
+## 2.5 Movement Across Clutch Boundaries
+
+```{r clutch-boundary-inspection}
+movement_data %>%
+  group_by(Turtle) %>%
+  arrange(datetime, .by_group = TRUE) %>%
+  mutate(
+    Previous_Clutch = lag(ClutchInterval),
+    Actual_Interval_Min = as.numeric(
+      difftime(datetime, lag(datetime), units = "mins")
+    )
+  ) %>%
+  filter(
+    is.na(Previous_Clutch) |
+      ClutchInterval != Previous_Clutch
+  ) %>%
+  select(
+    Turtle,
+    datetime,
+    Previous_Clutch,
+    ClutchInterval,
+    Actual_Interval_Min,
+    time_since_previous_min,
+    distance_since_previous_km
+  )
+```
+# 3. Individual Movement Summary
+
+## 3.1 Calculate Within-Clutch Movement
+
+Movement distances were calculated between consecutive retained tracking observations within each inter-nesting interval using geodesic distances. Movements spanning clutch boundaries were excluded from these calculations.
+
+```{r within-clutch-movement}
+movement_steps <- movement_data %>%
+  group_by(Turtle, ClutchInterval) %>%
+  arrange(datetime, .by_group = TRUE) %>%
+  mutate(
+    Step_Time_Min = as.numeric(
+      difftime(datetime, lag(datetime), units = "mins")
+    ),
+    Step_Distance_Km = geosphere::distGeo(
+      cbind(lag(lon), lag(lat)),
+      cbind(lon, lat)
+    ) / 1000,
+    Step_Speed_Kmh = if_else(
+      Step_Time_Min > 0,
+      Step_Distance_Km / (Step_Time_Min / 60),
+      NA_real_
+    )
+  ) %>%
+  ungroup()
+
+glimpse(movement_steps)
+```
+
+## 3.2 Individual Movement Statistics
+
+```{r individual-movement-summary}
+individual_movement_summary <- movement_steps %>%
+  group_by(Turtle) %>%
+  summarise(
+    Observations = n(),
+    Movement_Steps = sum(!is.na(Step_Distance_Km)),
+    Tracking_Duration_Days = as.numeric(
+      difftime(max(datetime), min(datetime), units = "days")
+    ),
+    Total_Distance_Km = sum(Step_Distance_Km, na.rm = TRUE),
+    Mean_Step_Distance_Km = mean(Step_Distance_Km, na.rm = TRUE),
+    Median_Step_Distance_Km = median(Step_Distance_Km, na.rm = TRUE),
+    Max_Step_Distance_Km = max(Step_Distance_Km, na.rm = TRUE),
+    Mean_Speed_Kmh = mean(Step_Speed_Kmh, na.rm = TRUE),
+    Median_Speed_Kmh = median(Step_Speed_Kmh, na.rm = TRUE)
+  ) %>%
+  mutate(
+    across(where(is.numeric), ~ round(.x, 3))
+  )
+
+individual_movement_summary
+```
+
+# 3. Individual Movement Summary
+
+Existing movement variables from the cleaned tracking dataset were used to compare movement distances, estimated movement speeds and observation frequency between Joskeleigh and Mango.
+
+## 3.1 Individual Movement Statistics
+
+```{r individual-movement-summary}
+individual_movement_summary <- movement_data %>%
+  group_by(Turtle) %>%
+  summarise(
+    Observations = n(),
+    Tracking_Duration_Days = as.numeric(
+      difftime(max(datetime), min(datetime), units = "days")
+    ),
+    Total_Distance_Km = sum(distance_since_previous_km, na.rm = TRUE),
+    Mean_Movement_Distance_Km = mean(distance_since_previous_km, na.rm = TRUE),
+    Median_Movement_Distance_Km = median(distance_since_previous_km, na.rm = TRUE),
+    Max_Movement_Distance_Km = max(distance_since_previous_km, na.rm = TRUE),
+    Mean_Speed_Kmh = mean(speed_kmh, na.rm = TRUE),
+    Median_Speed_Kmh = median(speed_kmh, na.rm = TRUE)
+  ) %>%
+  mutate(
+    across(where(is.numeric), ~ round(.x, 3))
+  )
+
+individual_movement_summary
+```
+# 4. Movement Distance Analysis
+
+# 4. Movement Speed Analysis
+
+```{r movement-speed-boxplot, fig.width=8, fig.height=5}
+turtle_colours <- c(
+  "Joskeleigh" = "#477C9B",
+  "Mango" = "#A3A04E"
+)
+
+speed_boxplot <- movement_data %>%
+  filter(is.finite(speed_kmh)) %>%
+  ggplot(
+    aes(
+      x = factor(ClutchInterval),
+      y = speed_kmh,
+      fill = Turtle
+    )
+  ) +
+  geom_boxplot(
+    width = 0.55,
+    alpha = 0.8,
+    colour = "grey30",
+    linewidth = 0.5,
+    outlier.shape = NA,
+    position = position_dodge(width = 0.7)
+  ) +
+  stat_summary(
+    aes(
+      group = Turtle,
+      label = sprintf("%.2f", after_stat(y))
+    ),
+    fun = median,
+    geom = "text",
+    position = position_dodge(width = 0.7),
+    vjust = -0.7,
+    size = 3.8,
+    fontface = "bold",
+    colour = "grey20"
+  ) +
+  scale_fill_manual(values = turtle_colours) +
+  coord_cartesian(ylim = c(0, 2)) +
+  labs(
+    title = "Movement Speed Across Clutch Intervals",
+    subtitle = "Comparison of individual inter-nesting movement",
+    x = "Clutch interval",
+    y = "Estimated movement speed (km/h)",
+    fill = NULL,
+    caption = "Values indicate medians. Outlier markers are not displayed."
+  ) +
+  theme_minimal(base_size = 13) +
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      size = 17,
+      hjust = 0.5
+    ),
+    plot.subtitle = element_text(
+      colour = "grey40",
+      hjust = 0.5
+    ),
+    legend.position = "bottom",
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    axis.text = element_text(colour = "grey30"),
+    plot.caption = element_text(
+      colour = "grey50",
+      size = 9,
+      hjust = 0.5
+    ),
+    plot.background = element_rect(
+      fill = "white",
+      colour = NA
+    )
+  )
+
+speed_boxplot
+```
+
+### 4.1.1 Export Figure
+
+```{r export-speed-boxplot}
+ggsave(
+  filename = here(
+    "figures",
+    "Movement_Speed_Clutch_Comparison.png"
+  ),
+  plot = speed_boxplot,
+  width = 8,
+  height = 5,
+  units = "in",
+  dpi = 300,
+  bg = "white"
+)
+```
+
+### 4.1.2 Movement Speed Summary Table
+
+```{r clutch-speed-summary-table}
+library(gt)
+
+clutch_speed_summary <- movement_data %>%
+  filter(is.finite(speed_kmh)) %>%
+  group_by(Turtle, ClutchInterval) %>%
+  summarise(
+    Median_Speed = median(speed_kmh),
+    .groups = "drop"
+  ) %>%
+  pivot_wider(
+    names_from = ClutchInterval,
+    values_from = Median_Speed,
+    names_prefix = "Interval_"
+  ) %>%
+  mutate(
+    Decrease = (Interval_2 - Interval_3) / Interval_2
+  )
+
+speed_summary_table <- clutch_speed_summary %>%
+  gt() %>%
+  tab_header(
+    title = md("**Inter-nesting Movement Speed**"),
+    subtitle = "Comparison of median speeds across successive clutch intervals"
+  ) %>%
+  cols_label(
+    Turtle = "Individual",
+    Interval_2 = "Interval 2",
+    Interval_3 = "Interval 3",
+    Decrease = "Decrease"
+  ) %>%
+  fmt_number(
+    columns = c(Interval_2, Interval_3),
+    decimals = 2
+  ) %>%
+  fmt_percent(
+    columns = Decrease,
+    decimals = 0
+  ) %>%
+  cols_align(
+    align = "center",
+    columns = c(Interval_2, Interval_3, Decrease)
+  ) %>%
+  tab_style(
+    style = list(
+      cell_fill(color = "#E5EFF5"),
+      cell_text(
+        color = "#477C9B",
+        weight = "bold"
+      )
+    ),
+    locations = cells_body(
+      columns = Turtle,
+      rows = Turtle == "Joskeleigh"
+    )
+  ) %>%
+  tab_style(
+    style = list(
+      cell_fill(color = "#F0F0DF"),
+      cell_text(
+        color = "#777535",
+        weight = "bold"
+      )
+    ),
+    locations = cells_body(
+      columns = Turtle,
+      rows = Turtle == "Mango"
+    )
+  ) %>%
+  tab_style(
+    style = cell_text(
+      color = "#477C9B",
+      weight = "bold"
+    ),
+    locations = cells_body(
+      columns = Decrease,
+      rows = Turtle == "Joskeleigh"
+    )
+  ) %>%
+  tab_style(
+    style = cell_text(
+      color = "#777535",
+      weight = "bold"
+    ),
+    locations = cells_body(
+      columns = Decrease,
+      rows = Turtle == "Mango"
+    )
+  ) %>%
+  tab_style(
+    style = list(
+      cell_fill(color = "#F4F4F2"),
+      cell_text(weight = "bold")
+    ),
+    locations = cells_column_labels()
+  ) %>%
+  tab_source_note(
+    source_note = md(
+      "Median estimated movement speed (km/h). Percentage decrease is relative to clutch interval 2."
+    )
+  ) %>%
+  tab_options(
+    table.font.names = "Arial",
+    table.font.size = px(15),
+    table.width = px(650),
+    table.background.color = "white",
+    heading.title.font.size = px(22),
+    heading.subtitle.font.size = px(13),
+    heading.align = "center",
+    heading.padding = px(15),
+    data_row.padding = px(16),
+    column_labels.padding = px(12),
+    source_notes.font.size = px(11),
+    source_notes.padding = px(12),
+    table.border.top.color = "#477C9B",
+    table.border.top.width = px(3),
+    table.border.bottom.color = "#D5D5D5",
+    table_body.hlines.color = "#E5E5E5"
+  )
+
+speed_summary_table
+```
+### 4.1.3 Export Movement Speed Summary Table
+
+```{r export-clutch-speed-summary}
+gtsave(
+  speed_summary_table,
+  filename = "Movement_Speed_Summary.html",
+  path = here("figures")
+)
+```
+
+## 4.2 Temporal Variation in Median Movement Speed
+
+Daily median estimated movement speeds were compared between individuals to explore temporal variation in movement activity throughout the inter-nesting period.
+
+### 4.2.1 Daily Median Movement Speed
+
+```{r daily-median-movement-speed}
+daily_median_speed <- movement_data %>%
+  filter(is.finite(speed_kmh)) %>%
+  group_by(Turtle, Date = as.Date(datetime)) %>%
+  summarise(
+    Median_Speed = median(speed_kmh),
+    Observations = n(),
+    .groups = "drop"
+  )
+
+daily_median_speed
+```
+
+### 4.2.2 Temporal Movement Speed Graph
+### 4.2.2 Temporal Movement Speed Graph
+
+```{r temporal-movement-speed, fig.width=10, fig.height=5}
+turtle_colours <- c(
+  "Joskeleigh" = "#477C9B",
+  "Mango" = "#A3A04E"
+)
+
+speed_temporal_plot <- ggplot(
+  daily_median_speed,
+  aes(
+    x = Date,
+    y = Median_Speed,
+    colour = Turtle
+  )
+) +
+  geom_point(
+    size = 1.8,
+    alpha = 0.35
+  ) +
+  geom_smooth(
+    method = "loess",
+    formula = y ~ x,
+    span = 0.45,
+    se = FALSE,
+    linewidth = 1.3
+  ) +
+  scale_colour_manual(values = turtle_colours) +
+  scale_x_date(
+    date_breaks = "5 days",
+    date_labels = "%d %b"
+  ) +
+  scale_y_continuous(
+    breaks = scales::breaks_width(0.4),
+    expand = expansion(mult = c(0, 0.08))
+  ) +
+  expand_limits(y = 0) +
+  labs(
+    title = "Temporal Variation in Movement Speed",
+    subtitle = "Daily median movement speed throughout the inter-nesting period",
+    x = "Date",
+    y = "Median movement speed (km/h)",
+    colour = NULL,
+    caption = "Points represent daily medians; curves represent LOESS-smoothed trends."
+  ) +
+  theme_minimal(base_size = 12) +
+  theme(
+    plot.title = element_text(
+      face = "bold",
+      size = 17,
+      hjust = 0.5
+    ),
+    plot.subtitle = element_text(
+      colour = "grey40",
+      hjust = 0.5
+    ),
+    axis.line = element_line(
+      colour = "grey40",
+      linewidth = 0.5
+    ),
+    axis.ticks = element_line(
+      colour = "grey40"
+    ),
+    axis.title = element_text(size = 12),
+    axis.text = element_text(colour = "grey30"),
+    legend.position = "bottom",
+    panel.grid.minor = element_blank(),
+    panel.grid.major.x = element_blank(),
+    plot.caption = element_text(
+      colour = "grey50",
+      size = 9,
+      hjust = 0.5
+    ),
+    plot.background = element_rect(
+      fill = "white",
+      colour = NA
+    )
+  )
+
+speed_temporal_plot
+```
+
